@@ -15,16 +15,15 @@ ApplicationWindow {
     title: "PaceFlix — One Pace & Muhn Pace Dub"
     color: Theme.bg
 
-    // Navigation state: "home" | "normal_op" | "normal_op_player" | "arc" | "player" | "manga" | "manga_reader" | "downloads" | "settings"
+    // Navigation state: "home" | "normal_op" | "arc" | "player" | "manga" | "manga_reader" | "downloads" | "settings"
     property string currentView: "home"
     property string previousView: "home"
     property bool wasFullscreen: false
     property bool searchExpanded: false
-    property bool normalOpPlayerActivated: false
     property string toastText: ""
     property string toastKind: "info"
     property bool toastVisible: false
-    readonly property bool isImmersiveView: currentView === "player" || currentView === "manga_reader" || currentView === "normal_op_player"
+    readonly property bool isImmersiveView: currentView === "player" || currentView === "manga_reader"
 
     function openArcView(slug) {
         previousView = (currentView === "player") ? previousView : currentView
@@ -45,9 +44,10 @@ ApplicationWindow {
     }
 
     function openNormalOpEpisodeView(epNum) {
-        normalOpPlayerActivated = true
+        if (currentView !== "player") previousView = currentView
         appController.openNormalOpEpisode(epNum)
-        currentView = "normal_op_player"
+        currentView = "player"
+        playerView.forceActiveFocus()
     }
 
     function openMangaTab() {
@@ -117,26 +117,6 @@ ApplicationWindow {
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         onOpenEpisode: (epNum) => win.openNormalOpEpisodeView(epNum)
-    }
-
-    Loader {
-        id: normalOpPlayerLoader
-        anchors.fill: parent
-        active: win.normalOpPlayerActivated
-        opacity: win.currentView === "normal_op_player" ? 1.0 : 0.0
-        visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-        source: "views/NormalOpPlayerView.qml"
-        onLoaded: {
-            item.controller = appController
-            item.isFullscreen = Qt.binding(function() { return win.visibility === Window.FullScreen })
-            item.backRequested.connect(function() {
-                if (win.visibility === Window.FullScreen) win.showNormal()
-                appController.leaveNormalOpPlayer()
-                win.currentView = "normal_op"
-            })
-            item.toggleFullscreenRequested.connect(win.toggleFullscreen)
-        }
     }
 
     ArcDetailView {

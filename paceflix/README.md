@@ -11,13 +11,13 @@ A Netflix-style Linux desktop app for watching **One Pace**, **Muhn Pace**, and 
 - **Stream-While-Downloading (HTTP Range + Optional BitTorrent)**
   - **Pixeldrain / Google Drive (HTTP):** Bootstraps MP4 header + tail `moov` atom first, then streams immediately through a local `127.0.0.1` HTTP Range server while downloading into a sparse file in the background.
   - **BitTorrent Magnets (Optional Setting):** Configurable One Pace host (`pixeldrain`, `fallback`, or `magnet`) powered by `libtorrent` with a strict sequential sliding piece window (so playback streams forward instead of downloading random chunks) and automatic English track selection on dual-audio `.mkv` files.
-- **Normal One Piece Tab (`animesuge.cz` + KiwiSub)**
-  - Native episode browser for all 1,180 episodes with `DUB`/`SUB` badges, range pills (`1–100` … `1101–1180`), cross-series search, and caught-up progress tracking.
-  - Lazy-loaded embedded `WebEngineView` player (`megaplay.buzz` clean embed + `DUB`/`SUB` server switcher + `Full Page` toggle + popup blocking) and one-click **KiwiSub** download links (opened in your browser).
+- **Normal One Piece Tab (`miruro.cx` — Native Player)**
+  - Native episode browser for all 1,180 episodes with `DUB`/`SUB` badges, `FILLER` labels, range pills (`1–100` … `1101–1180`), cross-series search, and **completely separate progress tracking** (`normal_op_progress` — never modifies your One Pace progress or Continue Watching shelf).
+  - Plays **natively inside PaceFlix's `PlayerView.qml`** via a local `127.0.0.1` HLS proxy (`Referer`-aware, auto-deletes temporary segments on finish/leave) — with `DUB | SUB` switching, exact intro/outro skip markers from Miruro's `skipTimes`, Auto-Skip Intro, `.vtt`/`.srt` subtitles, playback speed, and Next Episode countdown.
 - **One Piece Manga Tab & Native Reader (`atsu.moe/manga/sVC2A`)**
   - Locked strictly to One Piece with chapter deduplication (preferring official releases), arc quick-jump pills, progress strip counting prior chapters, Vertical Strip and Single Page (`RTL`/`LTR`) reading modes, and local page caching.
 - **Automatic Release Checks on Startup**
-  - On every launch, PaceFlix silently checks **One Pace**, **Muhn Pace**, **One Piece** (`animesuge.cz`), and **One Piece Manga** (`atsu.moe/manga/sVC2A`) in the background and notifies you via toast whenever new episodes or chapters are added.
+  - On every launch, PaceFlix silently checks **One Pace**, **Muhn Pace**, **One Piece** (`miruro.cx`), and **One Piece Manga** (`atsu.moe/manga/sVC2A`) in the background and notifies you via toast whenever new episodes or chapters are added.
 - **Netflix-Style UI & QoL**
   - OLED `#08080A` dark theme, frosted sliding navbar, floating rounded hero billboard, pure 16:9 artwork shelves, smooth transitions, auto-delete on finish (with per-episode pin), pre-load next episode, exact intro/outro markers, **Auto-Skip Intro** toggle, and single end-of-episode Next Episode card.
 - **Subtitles**
@@ -75,4 +75,4 @@ Remove launcher with:
 
 - **Pixeldrain free bandwidth limit (429/403):** Lower resolution to `720p`/`480p`, switch One Pace host to **BitTorrent Magnets** in Settings, switch to Muhn Pace where available, or add a Pixeldrain Pro API key.
 - **Black screen on 10-bit HEVC torrent `.mkv` files:** Install full HEVC decoding libraries (e.g. `libavcodec-freeworld` on Fedora).
-- **Embedded One Piece player issues:** Use the **Full Page** button in the player bar to switch between the clean `megaplay.buzz` embed and the episode page.
+- **Embedded / HLS stream issues:** Try switching `DUB | SUB` in the top bar or re-opening the episode to refresh the HLS token.

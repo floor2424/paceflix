@@ -9,7 +9,7 @@ from typing import Any
 
 APP_NAME = "PaceFlix"
 APP_ID = "io.github.paceflix.player"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 
 ONE_PACE_BASE = "https://onepace.net"
 ONE_PACE_WATCH_URL = f"{ONE_PACE_BASE}/en/watch"

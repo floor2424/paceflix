@@ -124,11 +124,26 @@ class Database:
 
             CREATE TABLE IF NOT EXISTS normal_op_progress (
                 episode_num REAL PRIMARY KEY,
+                position_sec REAL NOT NULL DEFAULT 0.0,
+                duration_sec REAL NOT NULL DEFAULT 0.0,
                 completed INTEGER NOT NULL DEFAULT 0,
                 last_watched_at REAL NOT NULL
             );
             """
         )
+        # Safe migration for older normal_op_progress tables lacking position/duration
+        cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(normal_op_progress)").fetchall()
+        }
+        if "position_sec" not in cols:
+            self._conn.execute(
+                "ALTER TABLE normal_op_progress ADD COLUMN position_sec REAL NOT NULL DEFAULT 0.0"
+            )
+        if "duration_sec" not in cols:
+            self._conn.execute(
+                "ALTER TABLE normal_op_progress ADD COLUMN duration_sec REAL NOT NULL DEFAULT 0.0"
+            )
         self._conn.commit()
 
     # ---------- Settings ----------
@@ -546,17 +561,41 @@ class Database:
             ).fetchall()
         return {row["chapter_id"]: dict(row) for row in rows}
 
-    # ---------- Normal One Piece (animesuge.cz) progress ----------
-    def save_normal_op_progress(self, episode_num: float, completed: bool) -> None:
+    # ---------- Normal One Piece (miruro.cx) isolated progress ----------
+    def save_normal_op_progress(
+        self,
+        episode_num: float,
+        completed: bool,
+        position_sec: float = 0.0,
+        duration_sec: float = 0.0,
+    ) -> None:
         with self._lock:
             self._conn.execute(
-                "INSERT INTO normal_op_progress (episode_num, completed, last_watched_at) "
-                "VALUES (?, ?, ?) "
+                "INSERT INTO normal_op_progress "
+                "(episode_num, position_sec, duration_sec, completed, last_watched_at) "
+                "VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(episode_num) DO UPDATE SET "
-                "completed = excluded.completed, last_watched_at = excluded.last_watched_at",
-                (float(episode_num), 1 if completed else 0, time.time()),
+                "position_sec = excluded.position_sec, "
+                "duration_sec = excluded.duration_sec, "
+                "completed = excluded.completed, "
+                "last_watched_at = excluded.last_watched_at",
+                (
+                    float(episode_num),
+                    max(0.0, float(position_sec)),
+                    max(0.0, float(duration_sec)),
+                    1 if completed else 0,
+                    time.time(),
+                ),
             )
             self._conn.commit()
+
+    def get_normal_op_progress(self, episode_num: float) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM normal_op_progress WHERE episode_num = ?",
+                (float(episode_num),),
+            ).fetchone()
+        return dict(row) if row else None
 
     def get_all_normal_op_progress(self) -> dict[float, dict[str, Any]]:
         with self._lock:

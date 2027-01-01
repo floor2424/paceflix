@@ -26,7 +26,7 @@ from .downloader import DownloadManager, StreamError
 from .manga import MANGA_PAGE_URL, MangaService
 from .normal_onepiece import SERIES_URL as NORMAL_OP_URL, NormalOnePieceService
 from .server import LocalStreamServer
-from .subtitles import SubtitleService, parse_subtitle_file
+from .subtitles import SubtitleService, parse_ass, parse_srt_or_vtt, parse_subtitle_file
 from .torrent import is_libtorrent_available, libtorrent_version_label
 
 INTRO_CHAPTER_RE = re.compile(r"\b(opening|intro|op|theme\s*song|recap|previously)\b", re.I)
@@ -127,9 +127,7 @@ class PaceFlixController(QObject):
     normalOpCatalogChanged = Signal()
     normalOpPlayerChanged = Signal()
     _dispatchNormalOpCatalogDone = Signal(bool, str)
-    _dispatchNormalOpServersDone = Signal(int, list, str)
-    _dispatchNormalOpEmbedDone = Signal(int, int, str, str, str)
-    _dispatchNormalOpKiwiDone = Signal(int, list)
+    _dispatchNormalOpStreamsDone = Signal(int, dict, str)
     _dispatchStartupUpdates = Signal(list)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -248,14 +246,12 @@ class PaceFlixController(QObject):
         self._normal_op_search: str = ""
         self._normal_op_audio_mode: str = "dub"
         self._normal_op_active_ep: dict[str, Any] = {}
-        self._normal_op_servers: list[dict[str, str]] = []
-        self._normal_op_active_link_id: str = ""
-        self._normal_op_embed_url: str = ""
-        self._normal_op_kiwi_links: list[dict[str, str]] = []
-        self._normal_op_player_loading: bool = False
-        self._normal_op_player_error: str = ""
+        self._normal_op_servers: list[dict[str, Any]] = []
+        self._normal_op_active_server_id: str = ""
+        self._normal_op_skip_times: dict[str, float | None] = {}
+        self._normal_op_subs: list[dict[str, str]] = []
         self._normal_op_req_seq: int = 0
-        self._normal_op_embed_seq: int = 0
+        self._normal_op_last_pos_sec: float = 0.0
         self._shutting_down: bool = False
         self._startup_check_running: bool = False
 
@@ -273,9 +269,7 @@ class PaceFlixController(QObject):
         self._dispatchMangaPagesReady.connect(self._on_manga_pages_ready)
         self._dispatchMangaPageImage.connect(self._on_manga_page_image)
         self._dispatchNormalOpCatalogDone.connect(self._on_normal_op_catalog_done)
-        self._dispatchNormalOpServersDone.connect(self._on_normal_op_servers_done)
-        self._dispatchNormalOpEmbedDone.connect(self._on_normal_op_embed_done)
-        self._dispatchNormalOpKiwiDone.connect(self._on_normal_op_kiwi_done)
+        self._dispatchNormalOpStreamsDone.connect(self._on_normal_op_streams_done)
         self._dispatchStartupUpdates.connect(self._on_startup_updates_done)
 
         # Debounced artwork rebuild timer
@@ -554,28 +548,12 @@ class PaceFlixController(QObject):
         return self._normal_op_active_ep
 
     @Property("QVariantList", notify=normalOpPlayerChanged)
-    def normalOpServers(self) -> list[dict[str, str]]:
+    def normalOpServers(self) -> list[dict[str, Any]]:
         return self._normal_op_servers
 
     @Property(str, notify=normalOpPlayerChanged)
-    def normalOpActiveLinkId(self) -> str:
-        return self._normal_op_active_link_id
-
-    @Property(str, notify=normalOpPlayerChanged)
-    def normalOpEmbedUrl(self) -> str:
-        return self._normal_op_embed_url
-
-    @Property("QVariantList", notify=normalOpPlayerChanged)
-    def normalOpKiwiLinks(self) -> list[dict[str, str]]:
-        return self._normal_op_kiwi_links
-
-    @Property(bool, notify=normalOpPlayerChanged)
-    def normalOpPlayerLoading(self) -> bool:
-        return self._normal_op_player_loading
-
-    @Property(str, notify=normalOpPlayerChanged)
-    def normalOpPlayerError(self) -> str:
-        return self._normal_op_player_error
+    def normalOpActiveServerId(self) -> str:
+        return self._normal_op_active_server_id
 
     @Property(bool, notify=normalOpPlayerChanged)
     def normalOpActiveEpWatched(self) -> bool:
@@ -1130,7 +1108,7 @@ class PaceFlixController(QObject):
             else self._settings["outro_trigger_seconds"]
         )
 
-        # Priority: episode rule -> arc rule -> MP4 chapter
+        # Priority: episode rule -> arc rule -> MP4 chapter -> Miruro skipTimes
         intro_start: float | None = None
         intro_end: float | None = None
         intro_label = "Skip Intro"
@@ -1144,6 +1122,9 @@ class PaceFlixController(QObject):
             intro_start = float(ch_skips["intro_start"] or 0.0)
             intro_end = float(ch_skips["intro_end"])
             intro_label = str(ch_skips["intro_label"] or "Skip Intro")
+        elif ep.get("source") == "normal_op" and self._normal_op_skip_times.get("intro_end") is not None:
+            intro_start = float(self._normal_op_skip_times.get("intro_start") or 0.0)
+            intro_end = float(self._normal_op_skip_times["intro_end"])
 
         outro_start: float | None = None
         if ep_rule.get("outro_start") is not None:
@@ -1152,6 +1133,8 @@ class PaceFlixController(QObject):
             outro_start = float(arc_rule["outro_start"])
         elif ch_skips["outro_start"] is not None:
             outro_start = float(ch_skips["outro_start"])
+        elif ep.get("source") == "normal_op" and self._normal_op_skip_times.get("outro_start") is not None:
+            outro_start = float(self._normal_op_skip_times["outro_start"])
 
         is_exact = intro_start is not None and intro_end is not None and intro_end > intro_start + 3.0
         self._skip_info = {
@@ -1519,13 +1502,22 @@ class PaceFlixController(QObject):
         self._sub_top_text = ""
         self._sub_req_seq += 1
         req_seq = self._sub_req_seq
-        repo_path = match["repo_path"]
+        repo_path = str(match.get("repo_path") or "")
+        remote_url = str(match.get("url") or "")
+        remote_hdrs = match.get("headers") if isinstance(match.get("headers"), dict) else None
         self.subtitleStateChanged.emit()
         self.subtitleCueChanged.emit()
 
         def _fetch() -> None:
             try:
-                cues = self.subtitles.fetch_and_parse(repo_path)
+                if remote_url.startswith(("http://", "https://")):
+                    raw_sub = self.normal_op.fetch_subtitle_text(remote_url, headers=remote_hdrs)
+                    if "[Events]" in raw_sub[:8000]:
+                        cues = parse_ass(raw_sub)
+                    else:
+                        cues = parse_srt_or_vtt(raw_sub)
+                else:
+                    cues = self.subtitles.fetch_and_parse(repo_path)
                 if req_seq != self._sub_req_seq:
                     return
                 self._dispatchSubtitlesReady.emit(ep_key, track_id, cues, "")
@@ -1758,7 +1750,9 @@ class PaceFlixController(QObject):
         # First detach player from any previous episode & flush auto-delete queue
         prev_key = self._active_episode.get("episode_key") if self._active_episode else ""
         self.playbackStopRequested.emit()
-        if prev_key and prev_key != episode_key:
+        self.server.unregister_hls("")
+        self._normal_op_skip_times = {}
+        if prev_key and prev_key != episode_key and not prev_key.startswith("normal_op:"):
             self._flush_pending_auto_deletes(exclude_key=episode_key)
 
         self._play_request_seq += 1
@@ -1919,17 +1913,35 @@ class PaceFlixController(QObject):
     def hasNextEpisode(self) -> bool:
         if not self._active_episode:
             return False
+        if self._active_episode.get("source") == "normal_op":
+            return self.hasNormalOpNext()
         return self._find_next_episode(self._active_episode["episode_key"]) is not None
 
     @Slot(result=bool)
     def hasPrevEpisode(self) -> bool:
         if not self._active_episode:
             return False
+        if self._active_episode.get("source") == "normal_op":
+            return self.hasNormalOpPrev()
         return self._find_prev_episode(self._active_episode["episode_key"]) is not None
 
     @Slot(result="QVariantMap")
     def getNextEpisodeInfo(self) -> dict[str, Any]:
         if not self._active_episode:
+            return {}
+        if self._active_episode.get("source") == "normal_op":
+            cur = float(self._active_episode.get("episode_num") or 0.0)
+            for i, ep in enumerate(self._normal_op_all_eps):
+                if float(ep["number"]) == cur and i + 1 < len(self._normal_op_all_eps):
+                    nxt = self._normal_op_all_eps[i + 1]
+                    return {
+                        "episode_key": f"normal_op:ep:{nxt['number_label']}",
+                        "arc_title": "ONE PIECE",
+                        "episode_num": int(float(nxt["number"])),
+                        "title": nxt["title"],
+                        "duration_sec": float(nxt.get("duration_sec") or 1440.0),
+                        "still_local": self._art_url(nxt.get("still_url") or ""),
+                    }
             return {}
         nxt = self._find_next_episode(self._active_episode["episode_key"])
         if not nxt:
@@ -1943,6 +1955,9 @@ class PaceFlixController(QObject):
     def playNextEpisode(self) -> None:
         if not self._active_episode:
             return
+        if self._active_episode.get("source") == "normal_op":
+            self.openNormalOpNextEpisode()
+            return
         cur_key = self._active_episode["episode_key"]
         nxt = self._find_next_episode(cur_key)
         if not nxt:
@@ -1953,6 +1968,9 @@ class PaceFlixController(QObject):
     @Slot()
     def playPrevEpisode(self) -> None:
         if not self._active_episode:
+            return
+        if self._active_episode.get("source") == "normal_op":
+            self.openNormalOpPrevEpisode()
             return
         prv = self._find_prev_episode(self._active_episode["episode_key"])
         if not prv:
@@ -1971,6 +1989,20 @@ class PaceFlixController(QObject):
         frac = min(1.0, max(0.0, position_sec / duration_sec))
         threshold = float(self._settings["completion_threshold"])
         completed = frac >= threshold
+
+        # Normal One Piece progress is strictly isolated in normal_op_progress (never touches One Pace!)
+        if ep.get("source") == "normal_op":
+            self._normal_op_last_pos_sec = float(position_sec)
+            now = time.monotonic()
+            if completed or not is_playing or (now - self._last_progress_save) >= 2.5:
+                self._last_progress_save = now
+                self.db.save_normal_op_progress(
+                    float(ep["episode_num"]),
+                    completed=completed,
+                    position_sec=position_sec,
+                    duration_sec=duration_sec,
+                )
+            return
 
         if completed and bool(self._settings["auto_delete_finished"]):
             if not self.db.is_pinned(ep_key):
@@ -2008,6 +2040,16 @@ class PaceFlixController(QObject):
         ep = self._active_episode
         ep_key = ep["episode_key"]
         dur = duration_sec if duration_sec > 1.0 else float(ep.get("duration_sec") or 0.0)
+        if ep.get("source") == "normal_op":
+            self.db.save_normal_op_progress(
+                float(ep["episode_num"]),
+                completed=True,
+                position_sec=dur,
+                duration_sec=dur,
+            )
+            self.server.unregister_hls(ep_key)
+            self._rebuild_normal_op_views()
+            return
         self.db.save_progress(
             episode_key=ep_key,
             arc_slug=ep["arc_slug"],
@@ -2024,29 +2066,41 @@ class PaceFlixController(QObject):
 
     @Slot(float, float)
     def leavePlayer(self, position_sec: float, duration_sec: float) -> None:
+        is_normal_op = bool(self._active_episode and self._active_episode.get("source") == "normal_op")
         if self._active_episode and duration_sec > 1.0:
             ep = self._active_episode
             ep_key = ep["episode_key"]
             completed = (position_sec / duration_sec) >= float(self._settings["completion_threshold"])
-            self.db.save_progress(
-                episode_key=ep_key,
-                arc_slug=ep["arc_slug"],
-                source=ep["source"],
-                episode_num=int(ep["episode_num"]),
-                title=ep["title"],
-                position_sec=position_sec,
-                duration_sec=duration_sec,
-                completed=completed,
-            )
-            if completed and bool(self._settings["auto_delete_finished"]) and not self.db.is_pinned(ep_key):
-                self._pending_auto_delete.add(ep_key)
+            if is_normal_op:
+                self.db.save_normal_op_progress(
+                    float(ep["episode_num"]),
+                    completed=completed,
+                    position_sec=position_sec,
+                    duration_sec=duration_sec,
+                )
+            else:
+                self.db.save_progress(
+                    episode_key=ep_key,
+                    arc_slug=ep["arc_slug"],
+                    source=ep["source"],
+                    episode_num=int(ep["episode_num"]),
+                    title=ep["title"],
+                    position_sec=position_sec,
+                    duration_sec=duration_sec,
+                    completed=completed,
+                )
+                if completed and bool(self._settings["auto_delete_finished"]) and not self.db.is_pinned(ep_key):
+                    self._pending_auto_delete.add(ep_key)
 
         self._play_request_seq += 1
+        self._normal_op_req_seq += 1
         self._sub_req_seq += 1
         self.playbackStopRequested.emit()
+        self.server.unregister_hls("")
         self.downloads_mgr.mark_active_playback(None)
         self._active_stream_url = ""
         self._stream_state = "idle"
+        self._normal_op_skip_times = {}
         self._sub_loading = False
         self._sub_cues = []
         self._sub_starts = []
@@ -2056,8 +2110,11 @@ class PaceFlixController(QObject):
         self.streamStateChanged.emit()
         self.subtitleCueChanged.emit()
         self.subtitleStateChanged.emit()
-        self._flush_pending_auto_deletes()
-        self._rebuild_all_views()
+        if is_normal_op:
+            self._rebuild_normal_op_views()
+        else:
+            self._flush_pending_auto_deletes()
+            self._rebuild_all_views()
 
     @Slot(str)
     def toggleEpisodeWatched(self, episode_key: str) -> None:
@@ -2689,7 +2746,7 @@ class PaceFlixController(QObject):
         freed = self.manga.clear_pages_cache()
         self.toastRequested.emit(f"Cleared manga page cache ({format_bytes(freed)} freed)", "info")
 
-    # ---------- Normal One Piece (animesuge.cz) Slots ----------
+    # ---------- Normal One Piece (miruro.cx native HLS) Slots ----------
     @staticmethod
     def _normal_op_range_key(ep_num: float) -> str:
         idx = max(0, int((max(1.0, ep_num) - 1.0) // 100.0))
@@ -2711,6 +2768,8 @@ class PaceFlixController(QObject):
             num = float(ep["number"])
             p = prog_map.get(num)
             done = bool(p and p.get("completed"))
+            pos = float(p.get("position_sec") or 0.0) if p else 0.0
+            dur = float((p and p.get("duration_sec")) or ep.get("duration_sec") or 1440.0)
             started = bool(p)
             if started:
                 frontier_idx = idx
@@ -2730,12 +2789,18 @@ class PaceFlixController(QObject):
                 bounds[1] = max(bounds[1], n_int)
                 bounds[2] += 1 if done else 0
                 bounds[3] += 1
+            frac = 1.0 if done else (min(1.0, pos / dur) if (dur > 0 and pos > 5.0) else 0.0)
             enriched.append(
                 {
                     **ep,
                     "range_key": rk,
                     "completed": done,
                     "started": started,
+                    "position_sec": pos,
+                    "progress_fraction": round(frac, 4),
+                    "remaining_label": (
+                        f"Resume {format_time(pos)}" if (not done and pos > 5.0) else ""
+                    ),
                     "last_watched_at": float(p.get("last_watched_at") or 0.0) if p else 0.0,
                 }
             )
@@ -2767,6 +2832,7 @@ class PaceFlixController(QObject):
                 "progressFraction": 0.0,
                 "resumeEpisodeNum": 1.0,
                 "resumeEpisodeLabel": "1",
+                "resumeTimeLabel": "",
                 "latestEpisodeNum": 0.0,
                 "latestEpisodeLabel": "",
                 "isCaughtUp": False,
@@ -2793,6 +2859,7 @@ class PaceFlixController(QObject):
                 frac_total = completed_count / total if total > 0 else 0.0
 
             left = max(0, total - completed_count)
+            r_pos = float(resume_ep.get("position_sec") or 0.0)
             self._normal_op_progress_summary = {
                 "hasProgress": frontier_idx >= 0,
                 "totalEpisodes": total,
@@ -2805,6 +2872,7 @@ class PaceFlixController(QObject):
                 "progressFraction": round(frac_total, 4),
                 "resumeEpisodeNum": float(resume_ep["number"]),
                 "resumeEpisodeLabel": resume_ep["number_label"],
+                "resumeTimeLabel": format_time(r_pos) if (not resume_ep["completed"] and r_pos > 5.0) else "",
                 "latestEpisodeNum": float(latest_ep["number"]),
                 "latestEpisodeLabel": latest_ep["number_label"],
                 "isCaughtUp": left == 0,
@@ -2842,64 +2910,105 @@ class PaceFlixController(QObject):
         if not ok and msg:
             self.toastRequested.emit(f"One Piece catalog error: {msg}", "warning")
 
-    @Slot(int, list, str)
-    def _on_normal_op_servers_done(self, req_seq: int, servers: list[Any], err: str) -> None:
-        if req_seq != self._normal_op_req_seq:
+    def _activate_normal_op_server(
+        self, srv: dict[str, Any], resume_sec: float
+    ) -> None:
+        ep = self._active_episode
+        if not ep:
             return
-        if err or not servers:
-            self._normal_op_servers = []
-            self._normal_op_player_loading = False
-            self._normal_op_player_error = err or "No streaming servers returned for this episode."
-            self.normalOpPlayerChanged.emit()
-            return
-        self._normal_op_servers = list(servers)
-        pref = self._normal_op_audio_mode
-        chosen = next((s for s in servers if s.get("type") == pref), None) or servers[0]
-        link_id = str(chosen.get("link_id") or "")
-        self._normal_op_active_link_id = link_id
-        self.normalOpPlayerChanged.emit()
-        self._normal_op_embed_seq += 1
-        self._start_normal_op_resolve(
-            req_seq, self._normal_op_embed_seq, dict(self._normal_op_active_ep), link_id
+        ep_key = ep["episode_key"]
+        audio_type = str(srv.get("audio_type") or "sub")
+        self._normal_op_active_server_id = str(srv["id"])
+        skips = srv.get("skip_times") or {}
+        if skips.get("intro_end") is not None:
+            self._normal_op_skip_times = dict(skips)
+        self._active_episode["source_label"] = (
+            f"One Piece {'Dub' if audio_type == 'dub' else 'Sub'} · {srv['name']}"
         )
+        self._active_episode["is_dub"] = audio_type == "dub"
+        self._active_episode["audio_kind"] = audio_type
+        self._recompute_skip_info()
+        self.activeEpisodeChanged.emit()
 
-    @Slot(int, int, str, str, str)
-    def _on_normal_op_embed_done(
-        self, req_seq: int, embed_seq: int, link_id: str, url: str, err: str
-    ) -> None:
-        if (
-            req_seq != self._normal_op_req_seq
-            or embed_seq != self._normal_op_embed_seq
-            or link_id != self._normal_op_active_link_id
-        ):
-            return
-        self._normal_op_player_loading = False
-        if err or not url:
-            self._normal_op_embed_url = ""
-            self._normal_op_player_error = err or "Could not resolve video player URL."
+        # Load Miruro subtitle tracks directly into PaceFlix's native subtitle overlay
+        pref_subs = srv.get("subtitles") or self._normal_op_subs
+        en_subs = [
+            s
+            for s in pref_subs
+            if str(s.get("language") or "").lower().startswith("en")
+            or "english" in str(s.get("label") or "").lower()
+        ]
+        if not en_subs:
+            en_subs = [
+                s
+                for s in self._normal_op_subs
+                if str(s.get("language") or "").lower().startswith("en")
+                or "english" in str(s.get("label") or "").lower()
+            ]
+        # Attach server Referer headers so subtitle CDNs (e.g. mysubsplay / ultracloud) succeed
+        srv_hdrs = srv.get("headers") if isinstance(srv.get("headers"), dict) else {}
+        tracks: list[dict[str, Any]] = []
+        for idx, s in enumerate(en_subs[:5]):
+            sub_hdrs = s.get("headers") if isinstance(s.get("headers"), dict) else srv_hdrs
+            tracks.append(
+                {
+                    "id": str(s.get("id") or f"miruro_en_{idx}"),
+                    "label": str(s.get("label") or "English"),
+                    "kind": "en_sub",
+                    "repo_path": "",
+                    "url": str(s["url"]),
+                    "headers": sub_hdrs,
+                }
+            )
+        self._sub_tracks = tracks
+        self._sub_offset_sec = float((self.db.get_subtitle_pref(ep_key) or {}).get("offset_sec") or 0.0)
+        if audio_type == "sub" and not srv.get("is_hardsub") and bool(self._settings["subtitles_enabled"]) and tracks:
+            self._load_subtitle_track(tracks[0]["id"], persist=False)
         else:
-            self._normal_op_embed_url = url
-            self._normal_op_player_error = ""
-        self.normalOpPlayerChanged.emit()
+            self._active_sub_track_id = "off"
+            self._sub_cues = []
+            self._sub_starts = []
+            self._sub_max_ends = []
+            self._sub_bottom_text = ""
+            self._sub_top_text = ""
+            self._sub_loading = False
+            self._sub_status = "Off" if tracks else "No softsubs on this server"
+            self.subtitleStateChanged.emit()
+            self.subtitleCueChanged.emit()
 
-    @Slot(int, list)
-    def _on_normal_op_kiwi_done(self, req_seq: int, links: list[Any]) -> None:
+        local_hls_url = self.server.register_hls(
+            ep_key, str(srv["url"]), headers=srv_hdrs
+        )
+        self.normalOpPlayerChanged.emit()
+        self._dispatchBootstrapDone.emit(ep_key, local_hls_url, max(0.0, resume_sec), "", "")
+
+    @Slot(int, dict, str)
+    def _on_normal_op_streams_done(
+        self, req_seq: int, data: dict[str, Any], err: str
+    ) -> None:
         if req_seq != self._normal_op_req_seq:
             return
-        self._normal_op_kiwi_links = list(links)
-        self.normalOpPlayerChanged.emit()
-
-    def _start_normal_op_resolve(
-        self, req_seq: int, embed_seq: int, episode: dict[str, Any], link_id: str
-    ) -> None:
-        def _resolve() -> None:
-            try:
-                res = self.normal_op.resolve_server_url(episode, link_id)
-                self._dispatchNormalOpEmbedDone.emit(req_seq, embed_seq, link_id, res["url"], "")
-            except Exception as exc:
-                self._dispatchNormalOpEmbedDone.emit(req_seq, embed_seq, link_id, "", str(exc))
-
-        threading.Thread(target=_resolve, name="paceflix-nop-embed", daemon=True).start()
+        ep = self._active_episode
+        if not ep or ep.get("source") != "normal_op":
+            return
+        ep_key = ep["episode_key"]
+        servers = list(data.get("servers") or [])
+        if err or not servers:
+            self._dispatchBootstrapDone.emit(
+                ep_key,
+                "",
+                0.0,
+                err or "No direct HLS streams found for this episode on miruro.cx.",
+                "",
+            )
+            return
+        self._normal_op_servers = servers
+        self._normal_op_skip_times = dict(data.get("skip_times") or {})
+        self._normal_op_subs = list(data.get("subtitles") or [])
+        pref = self._normal_op_audio_mode
+        chosen = next((s for s in servers if s.get("audio_type") == pref), None) or servers[0]
+        resume_sec = float(self._normal_op_last_pos_sec or 0.0)
+        self._activate_normal_op_server(chosen, resume_sec)
 
     @Slot()
     @Slot(bool)
@@ -2941,76 +3050,135 @@ class PaceFlixController(QObject):
         if self._normal_op_audio_mode != clean:
             self._normal_op_audio_mode = clean
             self.normalOpCatalogChanged.emit()
-            if self._normal_op_active_ep and self._normal_op_servers:
-                match = next((s for s in self._normal_op_servers if s.get("type") == clean), None)
-                if match and match.get("link_id") != self._normal_op_active_link_id:
-                    self.selectNormalOpServer(str(match["link_id"]))
+            if (
+                self._active_episode
+                and self._active_episode.get("source") == "normal_op"
+                and self._normal_op_servers
+            ):
+                match = next((s for s in self._normal_op_servers if s.get("audio_type") == clean), None)
+                if match:
+                    self.selectNormalOpServer(str(match["id"]))
+                else:
+                    self.toastRequested.emit(f"{clean.upper()} stream not available for this episode.", "warning")
 
     @Slot(float)
     def toggleNormalOpWatched(self, ep_num: float) -> None:
         target = float(ep_num)
-        cur = self.db.get_all_normal_op_progress().get(target)
+        cur = self.db.get_normal_op_progress(target)
         now_done = not bool(cur and cur.get("completed"))
-        self.db.save_normal_op_progress(target, now_done)
+        dur = float((cur and cur.get("duration_sec")) or 0.0)
+        self.db.save_normal_op_progress(
+            target,
+            completed=now_done,
+            position_sec=(dur if now_done else 0.0),
+            duration_sec=dur,
+        )
         self._rebuild_normal_op_views()
         if self._normal_op_active_ep and float(self._normal_op_active_ep["number"]) == target:
             self.normalOpPlayerChanged.emit()
 
     @Slot(float)
-    def openNormalOpEpisode(self, ep_num: float) -> None:
+    @Slot(float, bool)
+    def openNormalOpEpisode(self, ep_num: float, start_at_zero: bool = False) -> None:
         target = float(ep_num)
         ep = next((e for e in self._normal_op_all_eps if float(e["number"]) == target), None)
         if not ep:
             self.toastRequested.emit("Episode not found.", "error")
             return
-        cur = self.db.get_all_normal_op_progress().get(target)
-        if not cur:
-            self.db.save_normal_op_progress(target, False)
 
+        # Stop any previous One Pace or Normal One Piece playback cleanly
+        prev_key = self._active_episode.get("episode_key") if self._active_episode else ""
+        self.playbackStopRequested.emit()
+        self.server.unregister_hls("")
+        if prev_key and not prev_key.startswith("normal_op:"):
+            self._flush_pending_auto_deletes(exclude_key="")
+
+        cur_prog = self.db.get_normal_op_progress(target)
+        resume_sec = 0.0
+        if not start_at_zero and cur_prog and not cur_prog.get("completed") and float(cur_prog.get("position_sec") or 0.0) > 3.0:
+            resume_sec = float(cur_prog["position_sec"])
+        if not cur_prog:
+            self.db.save_normal_op_progress(
+                target,
+                completed=False,
+                position_sec=0.0,
+                duration_sec=float(ep.get("duration_sec") or 1440.0),
+            )
+
+        self._play_request_seq += 1
         self._normal_op_req_seq += 1
         req_seq = self._normal_op_req_seq
+        ep_key = f"normal_op:ep:{ep['number_label']}"
+
         self._normal_op_active_ep = dict(ep)
         self._normal_op_servers = []
-        self._normal_op_active_link_id = ""
-        self._normal_op_embed_url = ""
-        self._normal_op_kiwi_links = []
-        self._normal_op_player_loading = True
-        self._normal_op_player_error = ""
+        self._normal_op_active_server_id = ""
+        self._normal_op_skip_times = {}
+        self._normal_op_subs = []
+        self._normal_op_last_pos_sec = resume_sec
         self._normal_op_selected_range = self._normal_op_range_key(target)
+
+        self._active_episode = {
+            "episode_key": ep_key,
+            "arc_slug": "normal-one-piece",
+            "arc_title": "ONE PIECE",
+            "episode_num": int(float(ep["number"])) if float(ep["number"]).is_integer() else float(ep["number"]),
+            "number_label": ep["number_label"],
+            "title": ep["title"],
+            "description": ep.get("description") or "",
+            "duration_sec": float(ep.get("duration_sec") or 1440.0),
+            "duration_label": ep.get("duration_label") or "",
+            "still_url": ep.get("still_url") or "",
+            "still_local": self._art_url(ep.get("still_url") or ""),
+            "source": "normal_op",
+            "source_label": f"One Piece {'Dub' if self._normal_op_audio_mode == 'dub' else 'Sub'}",
+            "is_dub": self._normal_op_audio_mode == "dub",
+            "audio_kind": self._normal_op_audio_mode,
+            "transport": "hls",
+            "has_magnet": False,
+            "is_pinned": False,
+            "available_resolutions": [],
+            "page_url": ep.get("page_url") or "",
+        }
+        self._active_stream_url = ""
+        self._stream_state = "resolving"
+        self._stream_error = ""
+        self._stream_verify_url = ""
+        self._stream_progress = 0.0
+        self._stream_speed_label = ""
+        self._stream_bytes_label = ""
+        self._stream_ranges = []
+        self._stream_complete = False
+        self._active_chapters = []
+        self._recompute_skip_info()
+        self.activeEpisodeChanged.emit()
+        self.streamStateChanged.emit()
+        self.streamStatsChanged.emit()
         self.normalOpPlayerChanged.emit()
         self._rebuild_normal_op_views()
 
-        ep_copy = dict(ep)
+        label = str(ep["number_label"])
+        pref_mode = self._normal_op_audio_mode
 
-        def _fetch_servers() -> None:
+        def _fetch_streams() -> None:
             try:
-                servers = self.normal_op.fetch_servers(ep_copy)
-                self._dispatchNormalOpServersDone.emit(req_seq, servers, "")
+                data = self.normal_op.fetch_episode_streams(label, audio_mode=pref_mode)
+                self._dispatchNormalOpStreamsDone.emit(req_seq, data, "")
             except Exception as exc:
-                self._dispatchNormalOpServersDone.emit(req_seq, [], str(exc))
+                self._dispatchNormalOpStreamsDone.emit(req_seq, {}, str(exc))
 
-        def _fetch_kiwi() -> None:
-            links = self.normal_op.fetch_kiwisub_downloads(ep_copy)
-            self._dispatchNormalOpKiwiDone.emit(req_seq, links)
-
-        threading.Thread(target=_fetch_servers, name="paceflix-nop-srv", daemon=True).start()
-        threading.Thread(target=_fetch_kiwi, name="paceflix-nop-kiwi", daemon=True).start()
+        threading.Thread(target=_fetch_streams, name="paceflix-nop-hls", daemon=True).start()
 
     @Slot(str)
-    def selectNormalOpServer(self, link_id: str) -> None:
-        if not self._normal_op_active_ep or not link_id:
+    def selectNormalOpServer(self, server_id: str) -> None:
+        if not self._active_episode or self._active_episode.get("source") != "normal_op":
             return
-        self._normal_op_embed_seq += 1
-        embed_seq = self._normal_op_embed_seq
-        req_seq = self._normal_op_req_seq
-        self._normal_op_active_link_id = link_id
-        self._normal_op_embed_url = ""
-        self._normal_op_player_loading = True
-        self._normal_op_player_error = ""
-        self.normalOpPlayerChanged.emit()
-        self._start_normal_op_resolve(
-            req_seq, embed_seq, dict(self._normal_op_active_ep), link_id
-        )
+        match = next((s for s in self._normal_op_servers if s.get("id") == server_id), None)
+        if not match:
+            return
+        self.playbackStopRequested.emit()
+        resume_sec = max(0.0, float(self._normal_op_last_pos_sec or 0.0))
+        self._activate_normal_op_server(match, resume_sec)
 
     @Slot(result=bool)
     def hasNormalOpNext(self) -> bool:
@@ -3037,11 +3205,13 @@ class PaceFlixController(QObject):
         if not self._normal_op_active_ep:
             return
         cur = float(self._normal_op_active_ep["number"])
-        self.db.save_normal_op_progress(cur, True)
+        dur = float(self._normal_op_active_ep.get("duration_sec") or 1440.0)
+        self.db.save_normal_op_progress(cur, completed=True, position_sec=dur, duration_sec=dur)
         for i, ep in enumerate(self._normal_op_all_eps):
             if float(ep["number"]) == cur and i + 1 < len(self._normal_op_all_eps):
-                self.openNormalOpEpisode(float(self._normal_op_all_eps[i + 1]["number"]))
+                self.openNormalOpEpisode(float(self._normal_op_all_eps[i + 1]["number"]), start_at_zero=True)
                 return
+        self.server.unregister_hls("")
         self._rebuild_normal_op_views()
         self.toastRequested.emit("You're caught up on One Piece!", "success")
 
@@ -3052,17 +3222,12 @@ class PaceFlixController(QObject):
         cur = float(self._normal_op_active_ep["number"])
         for i, ep in enumerate(self._normal_op_all_eps):
             if float(ep["number"]) == cur and i > 0:
-                self.openNormalOpEpisode(float(self._normal_op_all_eps[i - 1]["number"]))
+                self.openNormalOpEpisode(float(self._normal_op_all_eps[i - 1]["number"]), start_at_zero=True)
                 return
 
     @Slot()
     def leaveNormalOpPlayer(self) -> None:
-        self._normal_op_req_seq += 1
-        self._normal_op_embed_url = ""
-        self._normal_op_player_loading = False
-        self._normal_op_player_error = ""
-        self.normalOpPlayerChanged.emit()
-        self._rebuild_normal_op_views()
+        self.leavePlayer(self._normal_op_last_pos_sec, float((self._active_episode or {}).get("duration_sec") or 0.0))
 
     @Slot()
     def shutdown(self) -> None:

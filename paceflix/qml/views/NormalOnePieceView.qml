@@ -160,7 +160,7 @@ Item {
                                 }
                             }
                             Text {
-                                text: "animesuge.cz  •  KiwiSub Downloads"
+                                text: "miruro.cx  •  Native Player (Sub & Dub)"
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 11
                                 color: "#D0D4DE"
@@ -194,7 +194,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: root.info.description || "Follow Monkey D. Luffy and the Straw Hat Pirates across the Grand Line in the full original anime series — with English Dub/Sub streaming and KiwiSub download links."
+                            text: root.info.description || "Follow Monkey D. Luffy and the Straw Hat Pirates across the Grand Line in the full original anime series — playing natively in PaceFlix with intro skipping, subtitles, and separate progress saving."
                             font.family: Theme.fontFamily
                             font.pixelSize: 13
                             color: "#D8DCE5"
@@ -226,7 +226,7 @@ Item {
                                     Icon { name: "play"; size: 13; color: "#111113" }
                                     Text {
                                         text: root.sp.hasProgress
-                                              ? ("Resume Ep " + root.sp.resumeEpisodeLabel)
+                                              ? ("Resume Ep " + root.sp.resumeEpisodeLabel + (root.sp.resumeTimeLabel ? (" at " + root.sp.resumeTimeLabel) : ""))
                                               : "Play Episode 1"
                                         font.family: Theme.fontFamily
                                         font.pixelSize: 13
@@ -293,7 +293,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (root.controller) root.controller.openExternalUrl(root.info.series_url || "https://animesuge.cz/anime/one-piece-odmau")
+                                    onClicked: if (root.controller) root.controller.openExternalUrl(root.info.series_url || "https://miruro.cx/watch/o8FU9Se7l1zWPEIo28kel7S1tthb6ldF/one-piece")
                                 }
                             }
                         }
@@ -549,7 +549,7 @@ Item {
                 spacing: 10
                 BusyIndicator { visible: root.isLoading; running: root.isLoading; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
                 Text {
-                    text: root.isLoading ? "Loading One Piece episodes from animesuge.cz..." : root.errText
+                    text: root.isLoading ? "Loading One Piece episodes from miruro.cx..." : root.errText
                     font.family: Theme.fontFamily; font.pixelSize: 13
                     color: root.errText ? Theme.subAmber : Theme.textSecondary
                 }
@@ -573,6 +573,14 @@ Item {
                 Behavior on color { ColorAnimation { duration: 130 } }
                 Behavior on border.color { ColorAnimation { duration: 130 } }
 
+                // Thin isolated resume progress edge on bottom
+                Rectangle {
+                    visible: (modelData.progress_fraction || 0) > 0 && !modelData.completed
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                    height: 2.5; color: "#2BFFFFFF"
+                    Rectangle { height: parent.height; width: parent.width * Math.min(1, modelData.progress_fraction || 0); color: Theme.accent }
+                }
+
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
@@ -595,6 +603,21 @@ Item {
                         font.pixelSize: 13
                         color: modelData.completed ? Theme.textSecondary : "#ECEEF4"
                         elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        visible: !!modelData.filler
+                        Layout.preferredHeight: 18
+                        Layout.preferredWidth: filLbl.implicitWidth + 12
+                        radius: 3
+                        color: "#22FFFFFF"; border.color: "#44FFFFFF"; border.width: 1
+                        Text { id: filLbl; anchors.centerIn: parent; text: "FILLER"; font.family: Theme.fontFamily; font.pixelSize: 9; font.weight: Font.Bold; color: "#B4B8C4" }
+                    }
+
+                    Text {
+                        visible: !!modelData.remaining_label
+                        text: modelData.remaining_label || ""
+                        font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.Medium; color: "#84B6FF"
                     }
 
                     Rectangle {

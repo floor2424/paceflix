@@ -784,14 +784,51 @@ Rectangle {
                 }
             }
 
-            // Live stream download pill
+            // Native One Piece (Miruro HLS) audio/server badge switcher
             Rectangle {
-                visible: !!controller.streamBytesLabel
+                visible: root.ep.source === "normal_op" && (controller.normalOpServers || []).length > 0
+                Layout.preferredHeight: 30
+                Layout.preferredWidth: nopAudRow.implicitWidth + 10
+                radius: Theme.radiusPill
+                color: "#CC141418"
+                border.color: Theme.borderStrong
+                border.width: 1
+                Row {
+                    id: nopAudRow
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Repeater {
+                        model: [{ k: "dub", l: "DUB" }, { k: "sub", l: "SUB" }]
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool hasKind: (controller.normalOpServers || []).some(function(s) { return s.audio_type === modelData.k })
+                            readonly property bool sel: (root.ep.audio_kind || "") === modelData.k
+                            height: 24; width: naTxt.implicitWidth + 14; radius: Theme.radiusPill
+                            opacity: hasKind ? 1.0 : 0.3
+                            color: sel ? (modelData.k === "dub" ? "#3310B981" : "#33F59E0B") : "transparent"
+                            Text {
+                                id: naTxt; anchors.centerIn: parent
+                                text: modelData.l
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.Bold
+                                color: sel ? (modelData.k === "dub" ? Theme.dubOnePace : Theme.subAmber) : "#CCCCCC"
+                            }
+                            MouseArea {
+                                anchors.fill: parent; enabled: hasKind; cursorShape: Qt.PointingHandCursor
+                                onClicked: controller.setNormalOpAudioMode(modelData.k)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live stream download / source pill
+            Rectangle {
+                visible: !!controller.streamBytesLabel || root.ep.source === "normal_op"
                 Layout.preferredHeight: 30
                 Layout.preferredWidth: dlStatusRow.implicitWidth + 22
                 radius: Theme.radiusPill
                 color: "#CC141418"
-                border.color: controller.streamComplete ? Theme.dubOnePace : Theme.borderStrong
+                border.color: (controller.streamComplete || root.ep.source === "normal_op") ? Theme.dubOnePace : Theme.borderStrong
                 border.width: 1
                 RowLayout {
                     id: dlStatusRow
@@ -799,10 +836,11 @@ Rectangle {
                     spacing: 7
                     Rectangle {
                         width: 7; height: 7; radius: 3.5
-                        color: controller.streamComplete ? Theme.dubOnePace : Theme.dubMuhnPace
+                        color: (controller.streamComplete || root.ep.source === "normal_op") ? Theme.dubOnePace : Theme.dubMuhnPace
                     }
                     Text {
                         text: {
+                            if (root.ep.source === "normal_op") return (root.ep.source_label || "HLS Stream")
                             var pct = Math.round((controller.streamProgress || 0) * 100)
                             var prefix = root.ep.transport === "torrent" ? "Magnet " : "Streaming "
                             if (controller.streamComplete) return "Cached 100%"
@@ -845,8 +883,9 @@ Rectangle {
                 }
             }
 
-            // Keep / Pin toggle (skip auto-delete on finish)
+            // Keep / Pin toggle (skip auto-delete on finish; hidden for HLS auto-clean streams)
             Rectangle {
+                visible: root.ep.source !== "normal_op"
                 height: 34; width: 34; radius: 17
                 color: root.ep.is_pinned ? "#44F59E0B" : (pinTopMa.containsMouse ? "#44FFFFFF" : "#CC141418")
                 border.color: root.ep.is_pinned ? Theme.subAmber : Theme.borderStrong
