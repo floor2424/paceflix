@@ -364,6 +364,8 @@ public final class CatalogClient {
                 db.saveMuhnFolderMeta(slug, id, name);
             }
         }
+        // Standalone Muhn Pace arc folders not listed inside the root Drive folder
+        db.saveMuhnFolderMeta("enies-lobby", "1wFttMBg7Mm5QPUXu3eTXw70tKnOhlP01", "Enies Lobby");
     }
 
     public static List<Models.MuhnFile> fetchMuhnArcFiles(PaceDb db, String arcSlug, String folderId, String folderName) throws Exception {

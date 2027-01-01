@@ -14,6 +14,10 @@ APP_VERSION = "1.2.0"
 ONE_PACE_BASE = "https://onepace.net"
 ONE_PACE_WATCH_URL = f"{ONE_PACE_BASE}/en/watch"
 MUHN_PACE_ROOT_FOLDER_ID = "1OiT81U_kJulO9ptcBJA0wdZTSQAq83Sl"
+# Standalone Muhn Pace Google Drive arc folders not listed inside the root folder
+MUHN_EXTRA_FOLDERS: dict[str, tuple[str, str]] = {
+    "enies-lobby": ("1wFttMBg7Mm5QPUXu3eTXw70tKnOhlP01", "Enies Lobby"),
+}
 GDRIVE_FOLDER_URL = "https://drive.google.com/drive/folders/{folder_id}"
 GDRIVE_DOWNLOAD_URL = (
     "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"

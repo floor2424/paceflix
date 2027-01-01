@@ -12,6 +12,7 @@ import requests
 from .config import (
     GDRIVE_DOWNLOAD_URL,
     GDRIVE_FOLDER_URL,
+    MUHN_EXTRA_FOLDERS,
     MUHN_PACE_ROOT_FOLDER_ID,
     ONE_PACE_BASE,
     ONE_PACE_WATCH_URL,
@@ -553,6 +554,12 @@ class CatalogService:
             if slug:
                 self.db.save_muhn_folder_meta(slug, item["id"], item["name"])
                 mapped[slug] = {"folder_id": item["id"], "folder_name": item["name"]}
+
+        # Include standalone community-provided Muhn Pace arc folders (e.g. Enies Lobby)
+        for extra_slug, (extra_id, extra_name) in MUHN_EXTRA_FOLDERS.items():
+            if extra_slug not in mapped:
+                self.db.save_muhn_folder_meta(extra_slug, extra_id, extra_name)
+                mapped[extra_slug] = {"folder_id": extra_id, "folder_name": extra_name}
         return mapped
 
     def fetch_muhn_arc_files(
