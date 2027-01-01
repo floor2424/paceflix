@@ -504,7 +504,7 @@ class TorrentEpisodeStream:
         if not self._file_path or not self._file_path.exists():
             return None
         try:
-            self._fd = os.open(str(self._file_path), os.O_RDONLY)
+            self._fd = os.open(str(self._file_path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
             return self._fd
         except OSError:
             return None

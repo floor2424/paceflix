@@ -344,7 +344,7 @@ class EpisodeStream:
         if self._fd is not None:
             return self._fd
         target = self.final_path if self.final_path.exists() else self.part_path
-        flags = os.O_RDWR | os.O_CREAT
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
         fd = os.open(str(target), flags, 0o644)
         if self.total_size > 0 and target == self.part_path:
             cur_size = os.fstat(fd).st_size
