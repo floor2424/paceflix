@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Android build outputs & signing secrets
+paceflix-android/build/
+paceflix-android/*.apk
+paceflix-android/*.idsig
+*.jks
+*.keystore
+
+# Local runtime state & caches
+*.db
+*.db-wal
+*.db-shm
+*.part
+.DS_Store
+*~

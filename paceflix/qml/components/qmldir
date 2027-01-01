@@ -1,0 +1,7 @@
+singleton Theme 1.0 Theme.qml
+Icon 1.0 Icon.qml
+ChunkBar 1.0 ChunkBar.qml
+SeekBar 1.0 SeekBar.qml
+ArcCard 1.0 ArcCard.qml
+EpisodeRow 1.0 EpisodeRow.qml
+ToggleSwitch 1.0 ToggleSwitch.qml
