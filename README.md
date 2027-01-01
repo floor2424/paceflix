@@ -176,3 +176,7 @@ No storage, camera, microphone, location, contacts, or account permissions are r
 ## Disclaimer
 
 PaceFlix is an unofficial open-source media client. It does not host or distribute copyrighted media and does not bypass CAPTCHAs, access controls, or ad interstitials. All trademarks and content belong to their respective owners. Use BitTorrent mode responsibly and with a VPN.
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0).
