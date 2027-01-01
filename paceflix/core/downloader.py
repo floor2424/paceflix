@@ -126,6 +126,9 @@ def probe_media_info(file_path: Path) -> tuple[float, list[dict[str, Any]]]:
     if not ffprobe or not file_path.exists():
         return 0.0, []
     try:
+        kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 10}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         proc = subprocess.run(
             [
                 ffprobe,
@@ -137,9 +140,7 @@ def probe_media_info(file_path: Path) -> tuple[float, list[dict[str, Any]]]:
                 "-show_chapters",
                 str(file_path),
             ],
-            capture_output=True,
-            text=True,
-            timeout=10,
+            **kwargs,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return 0.0, []

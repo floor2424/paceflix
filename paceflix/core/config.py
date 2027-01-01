@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
 APP_NAME = "PaceFlix"
 APP_ID = "io.github.paceflix.player"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.1"
 
 ONE_PACE_BASE = "https://onepace.net"
 ONE_PACE_WATCH_URL = f"{ONE_PACE_BASE}/en/watch"
@@ -18,22 +19,32 @@ GDRIVE_DOWNLOAD_URL = (
     "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 )
 USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0"
+    if sys.platform == "win32"
+    else "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"
 )
 
 CHUNK_SIZE = 1024 * 1024  # 1 MiB sparse chunk granularity
 
 
 def xdg_data_dir() -> Path:
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    path = base / "paceflix"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        path = base / "PaceFlix"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+        path = base / "paceflix"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def xdg_cache_dir() -> Path:
-    base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    path = base / "paceflix"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        path = base / "PaceFlix" / "Cache"
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+        path = base / "paceflix"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

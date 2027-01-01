@@ -1,0 +1,69 @@
+name: Build Windows App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r paceflix/windows/requirements-windows.txt pyinstaller
+
+      - name: Run unit tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          XDG_DATA_HOME: ${{ runner.temp }}\pf_data
+          XDG_CACHE_HOME: ${{ runner.temp }}\pf_cache
+          APPDATA: ${{ runner.temp }}\pf_appdata
+          LOCALAPPDATA: ${{ runner.temp }}\pf_localappdata
+        run: python paceflix/tests/test_core.py
+
+      - name: Build PaceFlix.exe with PyInstaller
+        shell: pwsh
+        working-directory: paceflix
+        run: pyinstaller --noconfirm windows/paceflix.spec
+
+      - name: Package PaceFlix-Windows.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "paceflix/dist/PaceFlix" -DestinationPath "PaceFlix-Windows.zip" -Force
+          Get-Item "PaceFlix-Windows.zip" | Select-Object Name, Length
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaceFlix-Windows
+          path: PaceFlix-Windows.zip
+
+      - name: Attach PaceFlix-Windows.zip to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "PaceFlix $tag" --notes "Automated release build for $tag."
+          }
+          gh release upload $tag PaceFlix-Windows.zip --clobber

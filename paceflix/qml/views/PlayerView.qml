@@ -39,7 +39,7 @@ Rectangle {
     // Intro visibility calculation
     readonly property bool inExactIntro: !!(skip && skip.isExactIntro && posSec >= (skip.introStart || 0) && posSec < ((skip.introEnd || 0) - 2))
     readonly property bool inFallbackIntroWindow: !(skip && skip.isExactIntro) && durSec > 180 && posSec >= 0 && posSec <= 210
-    readonly property bool showSkipIntroButton: (controller.streamState === "ready") && (inExactIntro || inFallbackIntroWindow) && !nextCardActive
+    readonly property bool showSkipIntroButton: (controller.streamState === "ready") && (inExactIntro || inFallbackIntroWindow) && !nextCardActive && !autoSkippedThisEp
 
     function revealHud() {
         hudVisible = true

@@ -942,7 +942,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
         boolean inExactIntro = exactIntro && pos >= iStart && pos < iEnd - 2.0;
         boolean inFallbackWindow = !exactIntro && durationSec > 180 && pos >= 0 && pos <= 210;
-        skipIntroBtn.setVisibility((!nextCardActive && (inExactIntro || inFallbackWindow)) ? View.VISIBLE : View.GONE);
+        skipIntroBtn.setVisibility((!nextCardActive && !autoSkippedThisEp && (inExactIntro || inFallbackWindow)) ? View.VISIBLE : View.GONE);
         skipIntroBtn.setText(exactIntro ? "Skip Intro" : ("Skip Intro (+" + (int) Math.round(quickJump) + "s)"));
 
         // Auto-skip intros without pressing
@@ -981,6 +981,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         double target = exact ? rule.introEnd
                 : Math.min(durationSec - 5, lastPosSec + (rule.quickSkipSeconds != null ? rule.quickSkipSeconds : cachedQuickSkipSec));
         mp.seekTo((int) Math.round(Math.max(0, target) * 1000));
+        skipIntroBtn.setVisibility(View.GONE);
         showUndo();
         revealHud();
     }

@@ -25,6 +25,8 @@ VIDEO_EXTS = (".mkv", ".mp4", ".webm", ".mov")
 
 
 def _vendor_libtorrent_roots() -> list[Path]:
+    if not sys.platform.startswith("linux"):
+        return []
     candidates = [
         xdg_data_dir() / "vendor" / "libtorrent" / "usr" / "lib64",
         Path.home() / ".local" / "share" / "paceflix" / "vendor" / "libtorrent" / "usr" / "lib64",
@@ -72,10 +74,12 @@ def load_libtorrent() -> Any:
             if last_vend_exc is not None:
                 _LT_LOAD_ERROR = f"Could not load vendored libtorrent: {last_vend_exc}"
             else:
-                _LT_LOAD_ERROR = (
-                    f"libtorrent is not installed ({sys_exc}). "
-                    "Install rb_libtorrent-python3 on Fedora to enable BitTorrent magnet streaming."
+                hint = (
+                    "Install libtorrent (e.g. `pip install libtorrent` on Python 3.12) to enable BitTorrent magnet streaming."
+                    if sys.platform == "win32"
+                    else "Install rb_libtorrent-python3 on Fedora to enable BitTorrent magnet streaming."
                 )
+                _LT_LOAD_ERROR = f"libtorrent is not installed ({sys_exc}). {hint}"
             raise StreamError(_LT_LOAD_ERROR)
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PaceFlix — Netflix-style Linux player for One Pace & Muhn Pace (English Dub)."""
+"""PaceFlix — Netflix-style desktop player for One Pace, Muhn Pace, One Piece & Manga."""
 
 from __future__ import annotations
 
@@ -8,29 +8,30 @@ import signal
 import sys
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-# Load vendored RPM Fusion libavcodec-freeworld (HEVC 10-bit decoder) before QtMultimedia loads
-_FF_ROOT = Path.home() / ".local" / "share" / "paceflix" / "vendor" / "ffmpeg" / "usr" / "lib64"
-_FF_DIRS = [str(_FF_ROOT / "ffmpeg"), str(_FF_ROOT)]
-if (
-    os.environ.get("_PACEFLIX_FFMPEG_EXEC") != "1"
-    and (_FF_ROOT / "ffmpeg" / "libavcodec.so.62").exists()
-):
-    cur_ld = os.environ.get("LD_LIBRARY_PATH", "")
-    cur_parts = [p for p in cur_ld.split(":") if p]
-    if any(d not in cur_parts for d in _FF_DIRS):
-        env = dict(os.environ)
-        env["LD_LIBRARY_PATH"] = ":".join(_FF_DIRS + cur_parts)
-        env["_PACEFLIX_FFMPEG_EXEC"] = "1"
-        os.execvpe(sys.executable, [sys.executable, *sys.argv], env)
+# Linux: load vendored RPM Fusion libavcodec-freeworld (HEVC 10-bit decoder) before QtMultimedia loads
+if sys.platform.startswith("linux"):
+    _FF_ROOT = Path.home() / ".local" / "share" / "paceflix" / "vendor" / "ffmpeg" / "usr" / "lib64"
+    _FF_DIRS = [str(_FF_ROOT / "ffmpeg"), str(_FF_ROOT)]
+    if (
+        os.environ.get("_PACEFLIX_FFMPEG_EXEC") != "1"
+        and (_FF_ROOT / "ffmpeg" / "libavcodec.so.62").exists()
+    ):
+        cur_ld = os.environ.get("LD_LIBRARY_PATH", "")
+        cur_parts = [p for p in cur_ld.split(":") if p]
+        if any(d not in cur_parts for d in _FF_DIRS):
+            env = dict(os.environ)
+            env["LD_LIBRARY_PATH"] = ":".join(_FF_DIRS + cur_parts)
+            env["_PACEFLIX_FFMPEG_EXEC"] = "1"
+            os.execvpe(sys.executable, [sys.executable, *sys.argv], env)
 
-# Use Fusion controls style for clean dark-mode widgets on Wayland/Linux
+# Use Basic controls style for clean dark-mode widgets on Linux & Windows
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -46,16 +47,28 @@ from core.icons import SvgIconProvider
 
 
 def main() -> int:
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    if hasattr(signal, "SIGINT"):
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        except Exception:
+            pass
 
     app = QGuiApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setDesktopFileName(APP_ID)
+    if sys.platform.startswith("linux"):
+        app.setDesktopFileName(APP_ID)
     app.setOrganizationName("PaceFlix")
 
-    icon_path = ROOT_DIR / "paceflix.svg"
-    if icon_path.exists():
-        app.setWindowIcon(QIcon(str(icon_path)))
+    ico_path = ROOT_DIR / "windows" / "paceflix.ico"
+    svg_path = ROOT_DIR / "paceflix.svg"
+    if sys.platform == "win32" and ico_path.exists():
+        app.setWindowIcon(QIcon(str(ico_path)))
+    elif svg_path.exists():
+        app.setWindowIcon(QIcon(str(svg_path)))
 
     controller = PaceFlixController()
     engine = QQmlApplicationEngine()
@@ -68,9 +81,7 @@ def main() -> int:
         controller.shutdown()
         return 1
 
-    # Sync One Pace & Muhn Pace catalogs shortly after first frame paints
-    QTimer.singleShot(250, controller.refreshCatalog)
-
+    # controller.__init__ schedules the silent startup release check across all feeds
     exit_code = app.exec()
     controller.shutdown()
     return exit_code
