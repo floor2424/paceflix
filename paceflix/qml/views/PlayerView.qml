@@ -787,8 +787,8 @@ Rectangle {
             // Live stream download pill
             Rectangle {
                 visible: !!controller.streamBytesLabel
-                height: 30
-                width: dlStatusRow.implicitWidth + 22
+                Layout.preferredHeight: 30
+                Layout.preferredWidth: dlStatusRow.implicitWidth + 22
                 radius: Theme.radiusPill
                 color: "#CC141418"
                 border.color: controller.streamComplete ? Theme.dubOnePace : Theme.borderStrong
@@ -819,8 +819,8 @@ Rectangle {
             // Quality switcher (for One Pace HTTP episodes with multiple resolutions)
             Rectangle {
                 visible: root.ep.source === "onepace" && root.ep.transport !== "torrent" && (root.ep.available_resolutions || []).length > 1
-                height: 30
-                width: qTxt.implicitWidth + 22
+                Layout.preferredHeight: 30
+                Layout.preferredWidth: qTxt.implicitWidth + 22
                 radius: Theme.radiusPill
                 color: qMa.containsMouse ? "#44FFFFFF" : "#CC141418"
                 border.color: Theme.borderStrong

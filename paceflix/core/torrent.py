@@ -736,7 +736,18 @@ class TorrentEpisodeStream:
             if safe_len <= 0:
                 return b""
             try:
-                return os.pread(fd, safe_len, offset)
+                if hasattr(os, "pread"):
+                    return os.pread(fd, safe_len, offset)
+                os.lseek(fd, offset, os.SEEK_SET)
+                parts: list[bytes] = []
+                rem = safe_len
+                while rem > 0:
+                    chunk = os.read(fd, rem)
+                    if not chunk:
+                        break
+                    parts.append(chunk)
+                    rem -= len(chunk)
+                return b"".join(parts)
             except OSError:
                 return b""
 

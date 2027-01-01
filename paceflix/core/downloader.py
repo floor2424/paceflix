@@ -120,6 +120,35 @@ def _extract_error_message(resp: requests.Response, provider: str) -> str:
     return f"Download failed with HTTP {resp.status_code}."
 
 
+def _fd_pwrite(fd: int, data: bytes, offset: int) -> None:
+    if hasattr(os, "pwrite"):
+        os.pwrite(fd, data, offset)
+        return
+    os.lseek(fd, offset, os.SEEK_SET)
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            raise OSError("Short write to sparse file")
+        written += n
+
+
+def _fd_pread(fd: int, length: int, offset: int) -> bytes:
+    if hasattr(os, "pread"):
+        return os.pread(fd, length, offset)
+    os.lseek(fd, offset, os.SEEK_SET)
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        b = os.read(fd, remaining)
+        if not b:
+            break
+        chunks.append(b)
+        remaining -= len(b)
+    return b"".join(chunks)
+
+
 def probe_media_info(file_path: Path) -> tuple[float, list[dict[str, Any]]]:
     """Use ffprobe on the local sparse file (with moov ready) to extract duration & chapters."""
     ffprobe = shutil.which("ffprobe")
@@ -463,13 +492,20 @@ class EpisodeStream:
             if self._closed or self._cancelled:
                 return
             fd = self._open_fd_locked()
-            os.pwrite(fd, data, offset)
+            _fd_pwrite(fd, data, offset)
             self.intervals.append([chunk_idx, chunk_idx])
             self.intervals = merge_intervals(self.intervals)
             self._dirty_chunks += 1
             if self._all_chunks_present():
                 self.complete = True
                 if self.part_path.exists() and not self.final_path.exists():
+                    # Windows requires closing the handle before renaming .part -> final
+                    if os.name == "nt" and self._fd is not None:
+                        try:
+                            os.close(self._fd)
+                        except OSError:
+                            pass
+                        self._fd = None
                     try:
                         os.replace(self.part_path, self.final_path)
                     except OSError:
@@ -709,7 +745,7 @@ class EpisodeStream:
             safe_len = min(length, max(0, self.total_size - offset))
             if safe_len <= 0:
                 return b""
-            return os.pread(fd, safe_len, offset)
+            return _fd_pread(fd, safe_len, offset)
 
     def downloaded_bytes(self) -> int:
         with self._lock:
